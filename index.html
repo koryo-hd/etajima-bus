@@ -52,7 +52,16 @@ main{max-width:640px;margin:0 auto;padding:16px 16px 60px}
 .chip.on{border-color:var(--accent);background:var(--accent-soft);color:var(--accent)}
 .chip.on small{color:var(--accent)}
 .chip.none{color:var(--sub)}
-select{width:100%;padding:12px;border:1.5px solid var(--line2);border-radius:12px;background:#fff;margin-top:10px;outline:none}
+.chips.days{display:grid;grid-template-columns:repeat(auto-fill,minmax(138px,1fr));gap:8px}
+.chips.days .chip{white-space:nowrap;text-align:center;padding:8px 6px}
+.sub{margin-top:10px;padding:12px;background:#f4f7fe;border:1px solid #dbe4fb;border-radius:14px}
+.subh{font-size:12px;font-weight:800;color:var(--sub);margin:0 2px 6px}
+.subh+.chips,.chips+.subh{margin-top:0}
+.chips.seg+.subh{margin-top:12px}
+.chips.seg .chip{border-radius:999px;background:#fff;padding:7px 14px;font-size:13px}
+.chips.seg .chip.on{background:var(--accent);border-color:var(--accent);color:#fff}
+.chips.seg .chip.on small{color:#dfe6ff}
+select{width:100%;padding:12px;border:1.5px solid var(--line2);border-radius:12px;background:#fff;outline:none}
 .sum{margin-top:18px;background:#f7f9ff;border:1px solid #d6e0fb;border-radius:14px;padding:12px 14px;font-size:14px}
 .sum div{margin:2px 0}
 .day{margin-top:12px}
@@ -117,18 +126,25 @@ select{width:100%;padding:12px;border:1.5px solid var(--line2);border-radius:12p
       <div class="step">
         <div class="sh"><span class="no">1</span>日にち</div>
         <p class="hintline" style="margin:0 2px 8px">いくつかの日を選ぶと、同じ便をまとめて予約できます。</p>
-        <div class="chips" id="dayChips"></div>
+        <div class="chips days" id="dayChips"></div>
       </div>
       <div class="step" id="goStep" hidden>
         <div class="sh"><span class="no">2</span>行き（学校へ）</div>
         <div class="chips" id="goLine"></div>
-        <div class="chips" id="goBin" style="margin-top:8px"></div>
-        <select id="goStop" hidden></select>
+        <div class="sub" id="goSub" hidden>
+          <div class="subh">便を選ぶ</div>
+          <div class="chips seg" id="goBin"></div>
+          <div class="subh" id="goStopH" hidden>乗り場を選ぶ</div>
+          <select id="goStop" hidden></select>
+        </div>
       </div>
       <div class="step" id="backStep" hidden>
         <div class="sh"><span class="no">3</span>帰り（学校から）</div>
         <div class="chips" id="backLine"></div>
-        <div class="chips" id="backHome" style="margin-top:8px"></div>
+        <div class="sub" id="backSub" hidden>
+          <div class="subh">学校を出る便を選ぶ</div>
+          <div class="chips seg" id="backHome"></div>
+        </div>
       </div>
       <div class="sum" id="sum" hidden></div>
       <div style="margin-top:16px"><button id="resBtn" class="btn primary big" disabled>予約する</button></div>
@@ -298,7 +314,7 @@ function renderForm() {
   if (!d.days.length) dc.appendChild(el('div', 'empty', '今、予約できる日はありません。'));
   d.days.forEach(function (x) {
     var on = F.ds.indexOf(x.d) >= 0;
-    dc.appendChild(chip(x.label, '締め切り ' + x.until, on, function () {
+    dc.appendChild(chip(x.label, '締切 ' + x.until, on, function () {
       if (on) F.ds = F.ds.filter(function (k) { return k !== x.d; }); else F.ds = F.ds.concat([x.d]).sort();
       renderForm();
     }));
@@ -310,25 +326,31 @@ function renderForm() {
   gl.textContent = '';
   d.lines.forEach(function (l) {
     gl.appendChild(chip(l, '', F.gl === l, function () {
+      if (F.gl === l) { F.gl = ''; F.gb = ''; F.gs = ''; renderForm(); return; }
       F.gl = l;
       var bins = binsOf(l);
       if (bins.indexOf(F.gb) < 0) F.gb = '';
+      if (bins.length === 1) F.gb = bins[0];
       F.gs = '';
       renderForm();
     }));
   });
-  gl.appendChild(chip('行きは乗らない', '', F.gl === 'none', function () { F.gl = 'none'; F.gb = ''; F.gs = ''; renderForm(); }, 'none'));
+  gl.appendChild(chip('行きは乗らない', '', F.gl === 'none', function () { F.gl = F.gl === 'none' ? '' : 'none'; F.gb = ''; F.gs = ''; renderForm(); }, 'none'));
 
   var gb = $('goBin');
   gb.textContent = '';
-  if (F.gl && F.gl !== 'none') {
+  var goOpen = !!(F.gl && F.gl !== 'none');
+  $('goSub').hidden = !goOpen;
+  if (goOpen) {
     binsOf(F.gl).forEach(function (b) {
-      gb.appendChild(chip(b + '便', '', F.gb === b, function () { F.gb = b; F.gs = ''; renderForm(); }));
+      gb.appendChild(chip(b + '便', '', F.gb === b, function () { F.gb = F.gb === b ? '' : b; F.gs = ''; renderForm(); }));
     });
+    if (!gb.childNodes.length) gb.appendChild(el('span', 'hintline', 'この線の行きの便は、まだありません。'));
   }
   var gs = $('goStop');
   gs.textContent = '';
-  gs.hidden = !(F.gl && F.gl !== 'none' && F.gb);
+  gs.hidden = !(goOpen && F.gb);
+  $('goStopH').hidden = gs.hidden;
   if (!gs.hidden) {
     var o0 = el('option', '', '乗り場を選んでください');
     o0.value = '';
@@ -345,19 +367,21 @@ function renderForm() {
   var bl = $('backLine');
   bl.textContent = '';
   d.lines.forEach(function (l) {
-    bl.appendChild(chip(l, '', F.bl === l, function () { F.bl = l; F.bh = ''; renderForm(); }));
+    bl.appendChild(chip(l, '', F.bl === l, function () { F.bl = F.bl === l ? '' : l; F.bh = ''; renderForm(); }));
   });
-  bl.appendChild(chip('帰りは乗らない', '', F.bl === 'none', function () { F.bl = 'none'; F.bh = ''; renderForm(); }, 'none'));
+  bl.appendChild(chip('帰りは乗らない', '', F.bl === 'none', function () { F.bl = F.bl === 'none' ? '' : 'none'; F.bh = ''; renderForm(); }, 'none'));
   var bh = $('backHome');
   bh.textContent = '';
-  if (F.bl && F.bl !== 'none') {
+  var backOpen = !!(F.bl && F.bl !== 'none');
+  $('backSub').hidden = !backOpen;
+  if (backOpen) {
     (d.home[F.bl] || []).forEach(function (h) {
-      bh.appendChild(chip(h.name, '学校を ' + h.t.replace(/^0/, '') + ' に出る', F.bh === h.key, function () { F.bh = h.key; renderForm(); }));
+      bh.appendChild(chip(h.name, '学校を ' + h.t.replace(/^0/, '') + ' に出る', F.bh === h.key, function () { F.bh = F.bh === h.key ? '' : h.key; renderForm(); }));
     });
+    if (!bh.childNodes.length) bh.appendChild(el('span', 'hintline', 'この線の帰りの便は、まだありません。'));
   }
   renderSum();
 }
-
 function goReady() { return F.gl && F.gl !== 'none' && F.gb && F.gs; }
 function backReady() { return F.bl && F.bl !== 'none' && F.bh; }
 

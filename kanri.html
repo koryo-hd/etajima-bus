@@ -39,6 +39,10 @@ main{max-width:1280px;margin:0 auto;padding:16px 18px 60px}
 .tool input[type=date]{padding:6px 10px;border:1.5px solid var(--line2);border-radius:10px;background:#fff}
 .tool .info{font-size:13px;color:var(--sub);margin-left:6px}
 .tool .info b{color:var(--ink)}
+.ld{display:inline-flex;align-items:center;gap:6px;font-size:13px;font-weight:700;color:var(--accent);background:var(--accent-soft);border-radius:999px;padding:3px 12px}
+.ld::before{content:"";width:12px;height:12px;border:2px solid var(--accent);border-right-color:transparent;border-radius:50%;animation:spin .8s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+#view.wait{opacity:.35;pointer-events:none;transition:opacity .15s}
 .tabs{display:inline-flex;flex-wrap:wrap;gap:4px;background:#e7ebf2;border-radius:12px;padding:4px;margin-bottom:14px}
 .tabs button{border:none;background:none;padding:6px 14px;font-size:14px;font-weight:700;color:var(--sub);border-radius:9px}
 .tabs button.on{background:#fff;color:var(--ink);box-shadow:0 1px 3px rgba(15,27,45,.12)}
@@ -108,6 +112,7 @@ body.pfit .st{break-inside:avoid}
   @page{size:A4 landscape;margin:8mm}
   body{background:#fff;font-size:12px}
   header,.tool,.tabs,.hint,.noprint,.viewopt,.p .x{display:none!important}
+  #view.wait{opacity:1}
   main{padding:0;max-width:none}
   .col{border-top:none}
   .ch{background:#fff}
@@ -143,6 +148,7 @@ body.pfit .st{break-inside:avoid}
       <button class="btn" id="todayBtn">今日</button>
       <button class="btn" id="tmrBtn">明日</button>
       <span class="info" id="info"></span>
+      <span class="ld noprint" id="ld" hidden></span>
       <span style="margin-left:auto"></span>
       <button class="btn" id="printBtn">この表を印刷</button>
       <button class="link" id="reloadBtn">最新にする</button>
@@ -160,7 +166,7 @@ body.pfit .st{break-inside:avoid}
 </div></div>
 <div id="toast" class="toast" hidden></div>
 <script>
-var A = { token: '', data: null, d: '', tab: '午前', busy: false, poll: null, eLine: '', eBin: '午前', hLine: '', all: false };
+var A = { token: '', data: null, d: '', tab: '午前', busy: false, poll: null, eLine: '', eBin: '午前', hLine: '', all: false, cache: {}, gen: 0, want: '' };
 var TABS = ['早朝（合宿）', '午前', '午後', '夜間', '帰り', '受付が入れる', '設定'];
 
 function $(id) { return document.getElementById(id); }
@@ -205,6 +211,7 @@ function call(fn, args, ok, ng) {
   A.busy = true;
   api(fn, args).then(function (res) {
     A.busy = false;
+    if (fn !== 'apiAdminLoad') { A.gen++; A.cache = {}; }
     ok(res);
   }, function (e) {
     A.busy = false;
@@ -232,6 +239,7 @@ $('loginBtn').onclick = function () {
     A.token = res.token;
     setTok(res.token, $('rememberIn').checked);
     render(res.data);
+    prefetch(res.data.d);
   }, function (m) {
     $('loginBtn').disabled = false;
     $('loginErr').textContent = m;
@@ -247,6 +255,9 @@ $('outBtn').onclick = function () {
 function logout() {
   A.token = '';
   A.data = null;
+  A.gen++;
+  A.cache = {};
+  setLoading('');
   setTok('', false);
   clearTimeout(A.poll);
   $('app').hidden = true;
@@ -255,20 +266,65 @@ function logout() {
   $('loginErr').textContent = '';
 }
 
-function load(d, manual) {
-  if (A.busy) { setTimeout(function () { load(d, manual); }, 700); return; }
-  call('apiAdminLoad', [A.token, d || A.d], function (res) {
+function dayText(d) {
+  var p = d.split('-');
+  return Number(p[1]) + '月' + Number(p[2]) + '日';
+}
+function setLoading(msg, soft) {
+  var ld = $('ld');
+  ld.textContent = msg || '';
+  ld.hidden = !msg;
+  $('view').classList.toggle('wait', !!msg && !soft);
+}
+function load(d, manual, quiet) {
+  d = d || A.d;
+  A.want = d;
+  var hit = A.cache[d];
+  var soft = !manual && hit && Date.now() - hit.at < 120000;
+  if (!quiet) {
+    if (soft && (!A.data || A.data.d !== d)) render(hit.v);
+    if (!soft) $('dayIn').value = d;
+    setLoading(soft ? '最新にしています…' : dayText(d) + 'を読みこんでいます…', soft);
+  }
+  if (A.busy) { setTimeout(function () { if (A.want === d) load(d, manual, quiet); }, 500); return; }
+  var g = A.gen;
+  call('apiAdminLoad', [A.token, d], function (res) {
+    if (g !== A.gen) { if (A.want === d) setLoading(''); return; }
+    A.cache[res.d] = { at: Date.now(), v: res };
+    if (A.want !== res.d) return;
+    setLoading('');
     render(res);
     if (manual) toast('最新にしました');
+    prefetch(res.d);
+  }, function (m) {
+    if (A.want === d) { setLoading(''); A.want = A.d; $('dayIn').value = A.d; }
+    toast(m);
   });
+}
+function base() { return $('ld').hidden ? A.d : (A.want || A.d); }
+function prefetch(d) {
+  var g = A.gen;
+  var list = [addDay(d, 1), addDay(d, -1)];
+  if (A.data && A.data.today) list.push(addDay(A.data.today, 1));
+  var next = function () {
+    if (!list.length || g !== A.gen || !A.token) return;
+    var k = list.shift();
+    var hit = A.cache[k];
+    if (hit && Date.now() - hit.at < 120000) { next(); return; }
+    api('apiAdminLoad', [A.token, k]).then(function (res) {
+      if (g === A.gen) A.cache[res.d] = { at: Date.now(), v: res };
+      next();
+    }, function () {});
+  };
+  setTimeout(next, 300);
 }
 function addDay(d, n) {
   var p = d.split('-');
   var x = new Date(Number(p[0]), Number(p[1]) - 1, Number(p[2]) + n);
   return x.getFullYear() + '-' + ('0' + (x.getMonth() + 1)).slice(-2) + '-' + ('0' + x.getDate()).slice(-2);
 }
-$('prevBtn').onclick = function () { leave(function () { load(addDay(A.d, -1)); }); };
-$('nextBtn').onclick = function () { leave(function () { load(addDay(A.d, 1)); }); };
+$('prevBtn').onclick = function () { leave(function () { load(addDay(base(), -1)); }); };
+$('nextBtn').onclick = function () { leave(function () { load(addDay(base(), 1)); }); };
 $('todayBtn').onclick = function () { leave(function () { load(A.data.today); }); };
 $('tmrBtn').onclick = function () { leave(function () { load(addDay(A.data.today, 1)); }); };
 $('dayIn').onchange = function () {
@@ -277,7 +333,10 @@ $('dayIn').onchange = function () {
   if (v) leave(function () { load(v); });
 };
 $('reloadBtn').onclick = function () { leave(function () { load(A.d, true); }); };
-$('printBtn').onclick = function () { window.print(); };
+$('printBtn').onclick = function () {
+  if ($('view').classList.contains('wait')) { toast('読みこみが終わってから印刷してください'); return; }
+  window.print();
+};
 function fitPrint() {
   document.body.classList.add('pfit');
   var m = document.querySelector('main');
@@ -308,7 +367,7 @@ window.addEventListener('afterprint', unfitPrint);
 function schedule() {
   clearTimeout(A.poll);
   A.poll = setTimeout(function () {
-    if (document.visibilityState === 'visible' && A.token && !A.busy && A.tab !== '受付が入れる' && A.tab !== '設定') load(A.d); else schedule();
+    if (document.visibilityState === 'visible' && A.token && !A.busy && A.tab !== '受付が入れる' && A.tab !== '設定') load(A.d, false, true); else schedule();
   }, 30000);
 }
 
@@ -842,7 +901,7 @@ function rulesEditor(f, d) {
 }
 
 document.addEventListener('visibilitychange', function () {
-  if (document.visibilityState === 'visible' && A.token && !A.busy && A.tab !== '受付が入れる' && A.tab !== '設定') load(A.d);
+  if (document.visibilityState === 'visible' && A.token && !A.busy && A.tab !== '受付が入れる' && A.tab !== '設定') load(A.d, false, true);
 });
 
 (function () {
@@ -850,7 +909,7 @@ document.addEventListener('visibilitychange', function () {
   if (!t) return;
   A.token = t;
   $('login').hidden = true;
-  call('apiAdminLoad', [t, ''], render, function (m) { logout(); toast(m); });
+  call('apiAdminLoad', [t, ''], function (res) { render(res); prefetch(res.d); }, function (m) { logout(); toast(m); });
 })();
 </script>
 </body>

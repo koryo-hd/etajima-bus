@@ -52,6 +52,8 @@ main{max-width:640px;margin:0 auto;padding:16px 16px 60px}
 .chip.on{border-color:var(--accent);background:var(--accent-soft);color:var(--accent)}
 .chip.on small{color:var(--accent)}
 .chip.none{color:var(--sub)}
+.chips.seg .chip:disabled{background:#f1f3f5;border-color:var(--line2);border-style:dashed;color:#9aa3ad}
+.chips.seg .chip:disabled small{color:#9aa3ad}
 .chips.days{display:grid;grid-template-columns:repeat(auto-fill,minmax(138px,1fr));gap:8px}
 .chips.days .chip{white-space:nowrap;text-align:center;padding:8px 6px}
 .sub{margin-top:10px;padding:12px;background:#f4f7fe;border:1px solid #dbe4fb;border-radius:14px}
@@ -375,12 +377,24 @@ function renderForm() {
   var backOpen = !!(F.bl && F.bl !== 'none');
   $('backSub').hidden = !backOpen;
   if (backOpen) {
-    (d.home[F.bl] || []).forEach(function (h) {
-      bh.appendChild(chip(h.name, '学校を ' + h.t.replace(/^0/, '') + ' に出る', F.bh === h.key, function () { F.bh = F.bh === h.key ? '' : h.key; renderForm(); }));
+    var last = goLast();
+    var homes = d.home[F.bl] || [];
+    if (F.bh && homes.some(function (h) { return h.key === F.bh && last && h.t <= last; })) F.bh = '';
+    homes.forEach(function (h) {
+      var early = !!(last && h.t <= last);
+      var c = chip(h.name, '学校を ' + h.t.replace(/^0/, '') + ' に出る' + (early ? '（行きより前のため選べません）' : ''), F.bh === h.key, function () { F.bh = F.bh === h.key ? '' : h.key; renderForm(); });
+      if (early) c.disabled = true;
+      bh.appendChild(c);
     });
     if (!bh.childNodes.length) bh.appendChild(el('span', 'hintline', 'この線の帰りの便は、まだありません。'));
+    else if (homes.every(function (h) { return last && h.t <= last; })) bh.appendChild(el('span', 'hintline', 'この行きの便のあとに学校を出る帰りの便は、この線にはありません。'));
   }
   renderSum();
+}
+function goLast() {
+  if (!F.gl || F.gl === 'none' || !F.gb) return '';
+  var list = (S.data.stops[F.gl] || {})[F.gb] || [];
+  return list.reduce(function (m, s) { return s.t > m ? s.t : m; }, '');
 }
 function goReady() { return F.gl && F.gl !== 'none' && F.gb && F.gs; }
 function backReady() { return F.bl && F.bl !== 'none' && F.bh; }

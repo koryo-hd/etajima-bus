@@ -568,8 +568,8 @@ function renderAdd(v, d) {
       gs.appendChild(o);
     });
   };
-  gl.onchange = fillGo;
-  gb.onchange = fillStop;
+  gl.onchange = function () { fillGo(); fillBack(); };
+  gb.onchange = function () { fillStop(); fillBack(); };
   fillGo();
 
   f.appendChild(el('h3', '', '帰り'));
@@ -578,13 +578,20 @@ function renderAdd(v, d) {
   var br = row('線・便', bl);
   br.appendChild(bh);
   var fillBack = function () {
+    var keep = bh.value;
     bh.textContent = '';
     bh.disabled = !bl.value;
+    var last = gl.value ? ((d.stops[gl.value] || {})[gb.value] || []).reduce(function (m, s) { return s.t > m ? s.t : m; }, '') : '';
+    var pick = '';
     (d.home[bl.value] || []).forEach(function (h) {
-      var o = el('option', '', h.name + '（' + tm(h.t) + ' 学校出発）');
+      var early = !!(last && h.t <= last);
+      var o = el('option', '', h.name + '（' + tm(h.t) + ' 学校出発）' + (early ? '　行きより前のため選べません' : ''));
       o.value = h.key;
+      if (early) o.disabled = true;
+      else if (!pick || h.key === keep) pick = h.key;
       bh.appendChild(o);
     });
+    bh.value = pick;
   };
   bl.onchange = fillBack;
   fillBack();
@@ -596,6 +603,7 @@ function renderAdd(v, d) {
     if (!nm.value.trim()) { toast('お名前を入れてください'); return; }
     if (!g && !b) { toast('行きか帰りを選んでください'); return; }
     if (g && !g.stop) { toast('行きの乗り場を選んでください'); return; }
+    if (b && !b.home) { toast('この行きの便のあとに学校を出る帰りの便は、この線にはありません'); return; }
     go.disabled = true;
     call('apiAdminAdd', [A.token, di.value, ni.value, nm.value, g, b], function (res) {
       go.disabled = false;

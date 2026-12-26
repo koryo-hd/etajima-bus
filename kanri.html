@@ -54,6 +54,9 @@ main{max-width:1280px;margin:0 auto;padding:16px 18px 60px}
 .board{display:grid;border:1.5px solid #333;background:#fff}
 .col{border-left:1px solid #333;min-width:0;display:flex;flex-direction:column}
 .col:first-child{border-left:none}
+.cell{border-left:1px solid #333;min-width:0;display:flex;flex-direction:column}
+.cell.first{border-left:none}
+.band{grid-column:1/-1;padding:4px 10px;background:#e9edf3;border-top:1.5px solid #333;border-bottom:1px solid #333;font-weight:800;font-size:13px;letter-spacing:.05em}
 .ch{border-bottom:1.5px solid #333;padding:8px 10px;background:#f4f6fa}
 .ch .ln{display:flex;align-items:center;justify-content:space-between;gap:6px;font-weight:800;font-size:16px}
 .ch .c{flex:none;padding:0 9px;border-radius:999px;background:var(--accent);color:#fff;font-size:12px;line-height:22px}
@@ -90,7 +93,7 @@ main{max-width:1280px;margin:0 auto;padding:16px 18px 60px}
 .sheetbg{position:fixed;inset:0;background:rgba(15,27,45,.45);z-index:10;display:flex;align-items:flex-start;justify-content:center;padding-top:14vh}
 .sheetbg .box{background:#fff;border-radius:16px;padding:20px;max-width:420px;width:92%}
 .toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:rgba(15,27,45,.92);color:#fff;border-radius:12px;padding:10px 18px;font-size:14px;z-index:30}
-@media screen and (max-width:900px){body:not(.pfit) .board{grid-template-columns:repeat(2,minmax(0,1fr))!important}body:not(.pfit) .col{border-top:1px solid #333}}
+@media screen and (max-width:900px){body:not(.pfit) .board:not(.pair){grid-template-columns:repeat(2,minmax(0,1fr))!important}body:not(.pfit) .col{border-top:1px solid #333}}
 body.pfit{font-size:12px}
 body.pfit main{width:1060px;max-width:none;padding:0}
 body.pfit .sheet-title{margin-bottom:4px}
@@ -108,6 +111,7 @@ body.pfit .p{font-size:13px;line-height:1.25}
 body.pfit .p small{font-size:10px;color:#333;font-weight:600}
 body.pfit .p .x{display:none}
 body.pfit .st{break-inside:avoid}
+body.pfit .band{padding:2px 6px;font-size:11px}
 @media print{
   @page{size:A4 landscape;margin:8mm}
   body{background:#fff;font-size:12px}
@@ -116,6 +120,7 @@ body.pfit .st{break-inside:avoid}
   main{padding:0;max-width:none}
   .col{border-top:none}
   .ch{background:#fff}
+  .band{background:#eee;-webkit-print-color-adjust:exact;print-color-adjust:exact}
   .ch .c{background:none;color:#000;border:1px solid #000}
   .st{padding:4px 8px}
   .p{color:#000;font-size:14px}
@@ -485,12 +490,73 @@ function board(v, d, getList, label, what) {
   v.appendChild(b);
 }
 
+function mins(t) { var m = String(t || '').match(/^(\d{1,2}):(\d{2})$/); return m ? Number(m[1]) * 60 + Number(m[2]) : -1; }
+function sendsOf(d, bin, l) {
+  return (d.back[l] || []).filter(function (h) {
+    var t = mins(h.t);
+    var best = '', bt = 0;
+    d.bins.forEach(function (b) {
+      var e = ((d.go[b] || {})[l] || []).reduce(function (m, s) { var x = mins(s.t); return x >= 0 && (m < 0 || x < m) ? x : m; }, -1);
+      if (e >= t && (!best || e < bt)) { best = b; bt = e; }
+    });
+    return best === bin && bt - t <= 90;
+  });
+}
+function cellList(cell, list, label, what, l, d) {
+  var shown = list.filter(function (s) { return A.all || s.people.length; });
+  if (!shown.length) cell.appendChild(el('div', 'none0', list.length ? '予約なし' : 'この便はなし'));
+  shown.forEach(function (s) {
+    var st = el('div', 'st' + (s.people.length ? '' : ' empty0') + (s.extra ? ' extra' : ''));
+    var top = el('div', '');
+    top.appendChild(el('span', 'tm', tm(s.t)));
+    top.appendChild(el('span', 'sn', label(s)));
+    st.appendChild(top);
+    if (s.people.length) people(st, s.people, d, what(l, s));
+    cell.appendChild(st);
+  });
+}
+function pairBoard(v, d, bin) {
+  var b = el('div', 'board pair');
+  b.style.gridTemplateColumns = 'repeat(' + Math.max(1, d.lines.length) + ',minmax(0,1fr))';
+  var cells = function (fn) {
+    d.lines.forEach(function (l, i) {
+      var c = el('div', 'cell' + (i ? '' : ' first'));
+      fn(c, l);
+      b.appendChild(c);
+    });
+  };
+  var cnt = function (list) { var n = 0; list.forEach(function (s) { n += s.people.length; }); return n; };
+  cells(function (c, l) {
+    var ch = el('div', 'ch');
+    var ln = el('div', 'ln');
+    var n = cnt(sendsOf(d, bin, l)) + cnt(d.go[bin][l] || []);
+    ln.appendChild(el('span', '', l));
+    ln.appendChild(el('span', 'c' + (n ? '' : ' zero'), n + '人'));
+    ch.appendChild(ln);
+    var dr = el('div', 'dr', '運転手');
+    dr.appendChild(el('span', '', ''));
+    ch.appendChild(dr);
+    c.appendChild(ch);
+  });
+  b.appendChild(el('div', 'band', '送り（学校を出る）'));
+  cells(function (c, l) {
+    cellList(c, sendsOf(d, bin, l), function (h) { return h.name; }, function (l2, h) { return '帰り ' + l2 + ' ' + h.name; }, l, d);
+  });
+  b.appendChild(el('div', 'band', '迎え（' + bin + '便）'));
+  cells(function (c, l) {
+    cellList(c, d.go[bin][l] || [], function (s) { return s.name; }, function (l2, s) { return bin + '便 ' + l2 + ' ' + tm(s.t) + ' ' + s.name; }, l, d);
+  });
+  v.appendChild(b);
+}
+
 function renderGo(v, d, bin) {
-  header(v, bin + '　教習便', d);
+  var pair = d.lines.some(function (l) { return sendsOf(d, bin, l).length; });
+  header(v, bin + '　教習便' + (pair ? '（送りと迎え）' : ''), d);
   if (d.holiday) v.appendChild(el('div', 'empty noprint', 'この日は休みの日です（バスなし）。休みにする前に入っていた予約があれば、下に出ます。'));
   viewOpt(v);
-  board(v, d, function (l) { return d.go[bin][l] || []; }, function (s) { return s.name; }, function (l, s) { return bin + '便 ' + l + ' ' + tm(s.t) + ' ' + s.name; });
-  v.appendChild(el('p', 'hint', (A.all ? 'すべての乗り場を出しています。' : '予約のある乗り場だけを出しています。') + '赤い名前が予約している人です（×で取り消し）。「この表を印刷」で、運転手さん用の表を印刷できます（運転手の欄に名前を書けます）。乗り場と時刻は、「設定」のタブで直せます。'));
+  if (pair) pairBoard(v, d, bin);
+  else board(v, d, function (l) { return d.go[bin][l] || []; }, function (s) { return s.name; }, function (l, s) { return bin + '便 ' + l + ' ' + tm(s.t) + ' ' + s.name; });
+  v.appendChild(el('p', 'hint', (A.all ? 'すべての乗り場を出しています。' : '予約のある乗り場だけを出しています。') + (pair ? '上の段は、この便の前に学校を出る帰りの便（送り）で、下の段がこの便の迎えです（同じバスが送ってから迎えに行くため、1枚にまとめています）。' : '') + '赤い名前が予約している人です（×で取り消し）。「この表を印刷」で、運転手さん用の表を印刷できます（運転手の欄に名前を書けます）。乗り場と時刻は、「設定」のタブで直せます。'));
 }
 
 function renderBack(v, d) {
